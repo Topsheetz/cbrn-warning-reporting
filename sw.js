@@ -1,5 +1,5 @@
 /* Offline copy of the CBRN app. build.js writes the version in, so each new app version means a new worker and an update offer. */
-const VERSION = '20261205-0246Z-9c58ea6c';
+const VERSION = '20261205-0316Z-6cac8ed0';
 const CACHE = 'cbrn-wr-' + VERSION;
 const FILES = ['./', './manifest.webmanifest', './icon-192.png', './icon-512.png', './apple-touch-icon.png'];
 const BASE = new URL('./', self.registration.scope).pathname;

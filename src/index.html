@@ -241,6 +241,7 @@ footer{ max-width:980px; margin:0 auto; padding:0 14px 30px; color:var(--muted);
   <h2>Log</h2>
   <p class="lede">Entries go to the incident tab selected at the top (its ISN is shown there). All incident information enters here: contact reports, CBRN messages, readings and updates. Each entry is stamped with the Zulu date-time group, then read on the Text to form tab, where you choose which changes go into the reports.</p>
   <fieldset><legend>New entry</legend>
+    <div class="row" style="margin:0 0 8px;align-items:center"><span class="seg" role="group" aria-label="Type of entry" id="logKindSeg"><button type="button" data-lk="" aria-pressed="true">General</button><button type="button" data-lk="q4" aria-pressed="false">CBRN 4 report</button></span><span class="hint" id="logKindHint" style="margin:0"></span></div>
     <textarea data-k="logDraft" spellcheck="true" style="min-height:90px" placeholder="Contact report, formatted CBRN message, reading or update"></textarea>
     <div class="row"><button class="btn" type="button" id="logAdd">Add entry and read it</button><button class="btn alt" type="button" id="micBtn" aria-pressed="false" hidden>Dictate</button><button class="btn alt" type="button" id="logEx">Load example</button></div>
     <p class="hint" id="micLive" aria-live="polite"></p>
@@ -735,7 +736,7 @@ var CORE = (function () {
     return { fields: o, notes: notes };
   }
 
-  function parseFreeText(text, stamp) {
+  function parseFreeText(text, stamp, forceReading) {
     var o = {}, notes = [], raw = String(text || ''), up = raw.toUpperCase(), low = raw.toLowerCase();
     var m, locs = findLocs(up, notes, false), mv = moveInfo(raw, low, locs, false);
     /* decon or colpro site for the status board: its grid is not an observer or incident location */
@@ -838,7 +839,7 @@ var CORE = (function () {
     var bars = 0, bre = /(\d)[- ]?bars?\b/g, bm; while ((bm = bre.exec(low))) bars = Math.max(bars, +bm[1]);
     var paper = /\b(3[- ]way|detector|m8|m9)?\s?paper\b/.test(low);
     var lvl = /(\d+(?:\.\d+)?)\s?(cgy\/?h|cgh|msv\/?h|usv\/?h|µsv\/?h|ugy\/?h|µgy\/?h|ppm|mg\/?m3)/.exec(low);
-    var reading = bars > 0 || paper || !!lvl || /\b(survey|hits? (of|on)|readings?|sample[ds]?|monitoring)\b/.test(low);
+    var reading = !!forceReading || bars > 0 || paper || !!lvl || /\b(survey|hits? (of|on)|readings?|sample[ds]?|monitoring)\b/.test(low);
     var incidentish = !!(del || con || /\b(attack\w*|impact\w*|explo\w+|detonat\w+|spill\w*|leak\w*|struck|landed|spray\w*|releas\w*)\b/.test(low));
     if (reading) {
       var ql = obsLoc || (locs[0] && locs[0].v); if (ql) o.qLoc = ql;
@@ -942,7 +943,7 @@ var CORE = (function () {
       if (stamp && f.fields.qLoc && !f.fields.sierra) { f.fields.sierra = stamp; fn.push('No SIERRA in the message: the log time stamp ' + stamp + ' is used as the time of measurement.'); }
       return { mode: 'formatted', fields: f.fields, notes: fn };
     }
-    var p = parseFreeText(text, stamp); p.mode = 'free'; return p;
+    var p = parseFreeText(text, stamp, ctx && ctx.q4); p.mode = 'free'; return p;
   }
 
   /* ---------- Geometry (km, east/north, origin = FOXTROT 1) ---------- */
@@ -1779,8 +1780,13 @@ function upgradeOf(k,cur,nu,fl){ cur=String(cur||'').toUpperCase(); nu=String(nu
   return ''; }
 function normVal(k,v){ if(v==null||v===false) return ''; if(v===true) return 'YES'; var t=String(v).trim().toUpperCase().replace(/\s+/g,' '); if(t==='NKN'||t==='-') return '';
   if(t&&LOCKEY.test(k)){ var n=CORE.normLoc(t,S.mgrsDigits); if(n) return n.mgrs; } return t; }
+function q4FromFields(fl){ var rd={}; QK.forEach(function(k){ rd[k]=fl[k]||''; });
+  if(!rd.qLoc){ var lk=Object.keys(fl).filter(function(k){ return LOCKEY.test(k)&&fl[k]&&!/^site/.test(k); }); if(lk.length) rd.qLoc=fl[lk[0]]; }
+  if(!rd.sierra){ rd.sierra=fl.deltaStart||fl.deltaEnd||S.ptStamp||''; if(!fl.deltaStart&&!fl.deltaEnd&&S.ptStamp) rd.fromStamp=true; }
+  return rd; }
 function buildChanges(res){
   var fl=res.fields, rows=[], same=0, rd=null;
+  if(S.ptKind==='q4') return {rows:[],same:0,rd:q4FromFields(fl),site:null,q4only:true};
   if(QK.some(function(k){ return fl[k]; })){ rd={}; QK.forEach(function(k){ rd[k]=fl[k]||''; }); if(!rd.sierra&&S.ptStamp){ rd.sierra=S.ptStamp; rd.fromStamp=true; } }
   var site=fl.siteLoc?{kind:fl.siteKind||'DECON',name:fl.siteName||'',loc:fl.siteLoc,status:fl.siteStatus||''}:null;
   Object.keys(fl).forEach(function(k){ if(QK.indexOf(k)>=0||/^site/.test(k)||k.charAt(0)==='_') return; var nu=fl[k]; if(nu===''||nu==null||(nu===false&&!S[k])) return;
@@ -1794,10 +1800,10 @@ function chSeg(k){ var v=ptCh[k], rdk=k==='__rd'||k==='__site';
 function drawReview(){
   var c=ptChg, add=c.rows.filter(function(r){ return r.kind==='add'; }).length, ups=c.rows.filter(function(r){ return r.up; }).length, mod=c.rows.length-add-ups, h=[];
   h.push('<fieldset><legend>Changes<span>'+esc(srcLabel())+'</span></legend><p class="hint" style="margin-top:0">'
-    +[add?add+' missing from the form before (green, used unless you keep)':'',ups?ups+' more specific or higher confidence (orange, used unless you keep)':'',mod?mod+' different from the form (orange, kept unless you choose new)':'',c.same?c.same+' already the same':'',c.rd?'1 new CBRN 4 reading':'',c.site?'1 new '+c.site.kind.toLowerCase()+' site for the board':''].filter(Boolean).join('; ')+'.</p>');
+    +[c.q4only?'CBRN 4 report entry: everything read goes into this one sub-paragraph; no other report field changes':'',add?add+' missing from the form before (green, used unless you keep)':'',ups?ups+' more specific or higher confidence (orange, used unless you keep)':'',mod?mod+' different from the form (orange, kept unless you choose new)':'',c.same?c.same+' already the same':'',c.rd?'1 new CBRN 4 reading':'',c.site?'1 new '+c.site.kind.toLowerCase()+' site for the board':''].filter(Boolean).join('; ')+'.</p>');
   h.push('<div class="row" style="margin:0 0 10px"><button class="btn alt sm" type="button" data-all="new">Use all new</button><button class="btn alt sm" type="button" data-all="keep">Keep all current</button></div>');
   if(c.rd){ var n=(S.q4||[]).length+(q4Has()?1:0)+1;
-    h.push('<div class="chg add rd"><div class="chg-h"><b>New CBRN 4 reading '+n+'</b>'+chSeg('__rd')+'</div>'+QK.filter(function(k){ return c.rd[k]; }).map(function(k){
+    h.push('<div class="chg add rd"><div class="chg-h"><b>New CBRN 4 '+(c.q4only?'sub-paragraph ':'reading ')+n+'</b>'+chSeg('__rd')+'</div>'+QK.filter(function(k){ return c.rd[k]; }).map(function(k){
       return '<div class="chg-v"><span class="lab">'+esc(NAMES[k]||k)+'</span><code class="nu">'+esc(showVal(k,c.rd[k]))+(k==='sierra'&&c.rd.fromStamp?' (log time)':'')+'</code></div>'; }).join('')+'</div>'); }
   if(c.site) h.push('<div class="chg add rd"><div class="chg-h"><b>New '+esc(c.site.kind.toLowerCase())+' site for the board</b>'+chSeg('__site')+'</div>'+[['Name',c.site.name],['Location',c.site.loc],['Status',c.site.status]].filter(function(x){ return x[1]; }).map(function(x){ return '<div class="chg-v"><span class="lab">'+x[0]+'</span><code class="nu">'+esc(x[1])+'</code></div>'; }).join('')+'</div>');
   c.rows.forEach(function(r){
@@ -1808,11 +1814,13 @@ function drawReview(){
 function renderReview(){
   ptChg=buildChanges(ptRes); ptCh={}; ptChg.rows.forEach(function(r){ ptCh[r.k]=r.kind==='add'||r.up?'new':'keep'; }); if(ptChg.rd) ptCh.__rd='new'; if(ptChg.site) ptCh.__site='new';
   if(!ptChg.rows.length&&!ptChg.rd&&!ptChg.site){ $('#ptOut').innerHTML='<fieldset><legend>Changes<span>'+esc(srcLabel())+'</span></legend><p class="hint" style="margin-top:0">Nothing new for the form: '+(ptChg.same?ptChg.same+' field'+(ptChg.same>1?'s':'')+' already match.':'no reportable data was found.')+' The entry stays in the log.</p>'+notesHtml()+'</fieldset>'; return; }
+  if(ptChg.q4only&&ptRes) ptRes.notes=ptRes.notes.filter(function(n){ return /\b(time|zulu|SIERRA)\b/i.test(n)&&!/DELTA|FOXTROT/.test(n); });
+  if(ptChg.q4only&&S.ptAuto){ S.ptAuto=false; applyReview(); return; }
   drawReview(); }
 function readText(){
   var txt=String(S.ptText||'').trim(), out=$('#ptOut'); $('#ptSrc').textContent=txt?srcLabel():'';
   if(!txt){ out.innerHTML='<ul class="note"><li>Nothing to read yet. Add an entry on the Log tab: it is stamped and read here.</li></ul>'; ptRes=null; return; }
-  syncRef(); ptRes=CORE.parseText(txt,S.ptStamp||'',{deltaStart:S.deltaStart,yieldKt:S.yieldKt}); renderReview(); }
+  syncRef(); ptRes=CORE.parseText(txt,S.ptStamp||'',{deltaStart:S.deltaStart,yieldKt:S.yieldKt,q4:S.ptKind==='q4'}); renderReview(); }
 function snapOf(){ var o={}; Object.keys(S).forEach(function(k){ if(k!=='log'&&k!=='logDraft'&&k!=='undo') o[k]=S[k]; }); return JSON.parse(JSON.stringify(o)); }
 function applyReview(){
   var c=ptChg, o={}, n=0, rdNo=0, snap=snapOf();
@@ -1827,7 +1835,8 @@ function applyReview(){
   if(S.ptFrom!=null&&S.log&&S.log[S.ptFrom]){ S.log[S.ptFrom].applied=what; delete S.log[S.ptFrom].reverted; }
   save(); renderLog();
   if(rdNo) setRep(4);
-  $('#ptOut').innerHTML='<fieldset><legend>Applied<span>'+esc(srcLabel())+'</span></legend><p style="margin:0 0 8px">Applied '+esc(what)+' to the form. Kept fields were left as they were.</p><div class="row"><a class="btn" href="#reports">View reports</a><a class="btn alt" href="#map">View map</a><a class="btn alt" href="#log">Back to log</a><button class="btn alt" type="button" id="ptUndo">Revert these changes</button></div></fieldset>';
+  var rdList=rdNo?'<div class="chg add rd" style="margin:0 0 8px"><div class="chg-h"><b>CBRN 4 sub-paragraph '+rdNo+'</b></div>'+QK.filter(function(k){ return c.rd[k]; }).map(function(k){ return '<div class="chg-v"><span class="lab">'+esc(NAMES[k]||k)+'</span><code class="nu">'+esc(showVal(k,S[k]))+(k==='sierra'&&c.rd.fromStamp?' (log time)':'')+'</code></div>'; }).join('')+'</div>':'';
+  $('#ptOut').innerHTML='<fieldset><legend>Applied<span>'+esc(srcLabel())+'</span></legend><p style="margin:0 0 8px">Applied '+esc(what)+' to the form.'+(c.q4only?'':' Kept fields were left as they were.')+'</p>'+rdList+(c.q4only?notesHtml():'')+'<div class="row"><a class="btn" href="#reports">View reports</a><a class="btn alt" href="#map">View map</a><a class="btn alt" href="#log">Back to log</a><button class="btn alt" type="button" id="ptUndo">Revert these changes</button></div></fieldset>';
   toast('Applied '+what); }
 function undoLabel(){ var u=(S.undo||[])[(S.undo||[]).length-1]; if(!u) return ''; return u.i!=null&&S.log&&S.log[u.i]?'entry '+(u.i+1)+' ('+S.log[u.i].t+')':'the last applied entry'; }
 function revertLast(){ var u=(S.undo||[]).pop(); if(!u){ toast('Nothing to revert'); return; }
@@ -1893,12 +1902,15 @@ function q4Sync(){ save(); var h=$('#repExtra'); fill(h); feedback(); renderQ4()
 /* ---- log (timestamped notepad) ---- */
 function renderLog(){ var host=$('#logList'), l=S.log||[];
   host.innerHTML=l.length?l.map(function(e,i){ var rows=String(e.text).split('\n').reduce(function(a,x){ return a+Math.max(1,Math.ceil(x.length/38)); },0);
-    return '<div class="logbox"><div class="logmeta"><b>'+(i+1)+'</b><time>'+esc(e.t)+'</time>'+(e.applied?'<span class="tag ok">Applied: '+esc(e.applied)+'</span>':e.reverted?'<span class="tag">Reverted: '+esc(e.reverted)+'</span>':e.read?'<span class="tag">Read, not applied</span>':'')+'</div>'
+    return '<div class="logbox"><div class="logmeta"><b>'+(i+1)+'</b><time>'+esc(e.t)+'</time>'+(e.kind==='q4'?'<span class="tag">CBRN 4</span>':'')+(e.applied?'<span class="tag ok">Applied: '+esc(e.applied)+'</span>':e.reverted?'<span class="tag">Reverted: '+esc(e.reverted)+'</span>':e.read?'<span class="tag">Read, not applied</span>':'')+'</div>'
       +'<textarea class="verb" readonly rows="'+Math.min(16,rows)+'" aria-label="Log entry '+(i+1)+', '+esc(e.t)+'">'+esc(e.text)+'</textarea>'
       +'<div class="row" style="margin-top:4px"><button class="btn alt sm" type="button" data-logsend="'+i+'">Read in Text to form</button><button class="btn alt sm" type="button" data-logdel="'+i+'">Remove</button></div></div>'; }).join('')
     :'<p class="lede">No entries yet. Each entry appears here as written, in time order, so the incident can be read from start to finish.</p>';
-  ['logCopy','logSave'].forEach(function(id){ $('#'+id).disabled=!l.length; });
+  ['logCopy','logSave'].forEach(function(id){ $('#'+id).disabled=!l.length; }); renderLogKind();
   var ub=$('#logUndo'), ul=undoLabel(); if(ub){ ub.hidden=!ul; if(ul&&!ub.dataset.arm) ub.textContent='Revert '+ul; } }
+function renderLogKind(){ var k=S.logKind==='q4'?'q4':''; document.querySelectorAll('#logKindSeg [data-lk]').forEach(function(b){ b.setAttribute('aria-pressed',String(b.getAttribute('data-lk')===k)); });
+  var h=$('#logKindHint'); if(h) h.textContent=k?'Goes straight into CBRN 4 sub-paragraph '+((S.q4||[]).length+(q4Has()?1:0)+1)+' (QUEBEC, ROMEO, SIERRA). Nothing else changes.':'Read into any report field, with changes shown for review.';
+  var ta=$('[data-k="logDraft"]'); if(ta) ta.placeholder=k?'CBRN 4 reading: grid, detector and reading, time (e.g. 18F, AP4C 3 bars G at 36SWD190860, 1036Z, rising)':'Contact report, formatted CBRN message, reading or update'; }
 function logText(){ return (S.log||[]).map(function(e){ return e.t+'  '+e.text.replace(/\n/g,'\n                '); }).join('\n'); }
 /* ---- dictation into the log entry: Claude dictation when hosted on claude.ai, browser speech recognition in a saved copy while online ---- */
 var DICT=null, SR=null, srOn=false, HOSTED=!!(window.claude&&typeof window.claude.use==='function');
@@ -1934,9 +1946,9 @@ document.addEventListener('click',function(e){ if(!e.target||e.target.id!=='micB
   if(srOn&&SR){ try{ SR.stop(); }catch(x){} return; } srStart(); });
 window.addEventListener('offline',function(){ if(!DICT){ micStop(); micShow(false); } });
 window.addEventListener('online',function(){ if(!DICT&&!HOSTED&&srClass()) micShow(true); });
-function sendToText(i){ var e=S.log&&S.log[i]; if(!e) return; S.ptText=e.text; S.ptStamp=e.t; S.ptFrom=i; e.read=true; save(); fill($('#v-text')); renderLog(); location.hash='#text'; readText(); }
+function sendToText(i){ var e=S.log&&S.log[i]; if(!e) return; S.ptText=e.text; S.ptStamp=e.t; S.ptFrom=i; S.ptKind=e.kind||''; S.ptAuto=e.kind==='q4'&&!e.applied; e.read=true; save(); fill($('#v-text')); renderLog(); location.hash='#text'; readText(); }
 $('#logAdd').addEventListener('click',function(){ micStop(); var t=String(S.logDraft||'').trim(); if(!t){ toast('Type the entry first'); return; }
-  if(!S.log) S.log=[]; S.log.push({t:CORE.fmtDTG(new Date()),text:t}); S.logDraft=''; save(); fill($('#v-log')); renderLog(); toast('Entry '+S.log.length+' logged at '+S.log[S.log.length-1].t); sendToText(S.log.length-1); });
+  if(!S.log) S.log=[]; var ent={t:CORE.fmtDTG(new Date()),text:t}; if(S.logKind==='q4') ent.kind='q4'; S.log.push(ent); S.logDraft=''; save(); fill($('#v-log')); renderLog(); toast('Entry '+S.log.length+' logged at '+S.log[S.log.length-1].t); sendToText(S.log.length-1); });
 $('#logEx').addEventListener('click',function(){ S.logDraft=EX_TXT; save(); fill($('#v-log')); });
 $('#logCopy').addEventListener('click',function(){ copyText(logText(),'Log copied'); });
 $('#logSave').addEventListener('click',function(){ var n=fileStem()+'_log.txt'; saveFile(n,n,logText(),'text/plain'); });
@@ -2145,6 +2157,7 @@ document.addEventListener('click',function(e){
   if((a=t.getAttribute('data-q4edit'))!=null){ var e2=S.q4.splice(+a,1)[0]; q4Stash(); QK.forEach(function(k){ S[k]=e2[k]||''; }); q4Sync(); toast('Reading moved to the form for editing'); }
   if((a=t.getAttribute('data-q4del'))!=null&&armed(t)){ S.q4.splice(+a,1); q4Sync(); }
   if((a=t.getAttribute('data-logsend'))!=null) sendToText(+a);
+  if((a=t.getAttribute('data-lk'))!=null&&t.closest('#logKindSeg')){ S.logKind=a; save(); renderLogKind(); }
   if((a=t.getAttribute('data-rdel'))!=null&&armed(t)){ S.boardRows.splice(+a,1); save(); renderBoard(); }
   if((a=t.getAttribute('data-sdel'))!=null&&armed(t)){ S.sites.splice(+a,1); save(); renderBoard(); }
   if((a=t.getAttribute('data-gdel'))!=null&&armed(t)){ S.gs.splice(+a,1); save(); renderBoard(); }
