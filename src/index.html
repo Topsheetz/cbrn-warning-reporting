@@ -1786,18 +1786,25 @@ function q4FromFields(fl){ var rd={}; QK.forEach(function(k){ rd[k]=fl[k]||''; }
   return rd; }
 function buildChanges(res){
   var fl=res.fields, rows=[], same=0, rd=null;
-  if(S.ptKind==='q4') return {rows:[],same:0,rd:q4FromFields(fl),site:null,q4only:true};
   if(QK.some(function(k){ return fl[k]; })){ rd={}; QK.forEach(function(k){ rd[k]=fl[k]||''; }); if(!rd.sierra&&S.ptStamp){ rd.sierra=S.ptStamp; rd.fromStamp=true; } }
   var site=fl.siteLoc?{kind:fl.siteKind||'DECON',name:fl.siteName||'',loc:fl.siteLoc,status:fl.siteStatus||''}:null;
   Object.keys(fl).forEach(function(k){ if(QK.indexOf(k)>=0||/^site/.test(k)||k.charAt(0)==='_') return; var nu=fl[k]; if(nu===''||nu==null||(nu===false&&!S[k])) return;
     var a=normVal(k,S[k]), b=normVal(k,nu); if(a===b){ same++; return; }
     rows.push({k:k,cur:S[k],nu:LOCKEY.test(k)&&b?b:nu,kind:a?'mod':'add',up:a?upgradeOf(k,S[k],nu,fl):''}); });
+  if(S.ptKind==='q4') return {rows:rows.filter(function(r){ return AGK.test(r.k); }),same:0,rd:q4FromFields(fl),site:null,q4only:true};
   return {rows:rows,same:same,rd:rd,site:site};
 }
+var AGK=/^india|^type$/;
 function notesHtml(){ return ptRes&&ptRes.notes.length?'<ul class="note">'+ptRes.notes.map(function(n){ return '<li>'+esc(n)+'</li>'; }).join('')+'</ul>':''; }
 function chSeg(k){ var v=ptCh[k], rdk=k==='__rd'||k==='__site';
   return '<span class="seg sm" role="group"><button type="button" data-ch="'+k+'" data-v="new" aria-pressed="'+(v==='new')+'">'+(k==='__site'?'Add to board':rdk?'Add reading':'Use new')+'</button><button type="button" data-ch="'+k+'" data-v="keep" aria-pressed="'+(v!=='new')+'">'+(rdk?'Skip':'Keep')+'</button></span>'; }
-function drawReview(){
+function rowHtml(r){ return '<div class="chg '+r.kind+'"><div class="chg-h"><b>'+esc(NAMES[r.k]||r.k)+(r.up?' <span class="tag">'+esc(r.up)+'</span>':'')+'</b>'+chSeg(r.k)+'</div><div class="chg-v"><span class="lab">Now</span><code>'+esc(showVal(r.k,r.cur))+'</code></div><div class="chg-v"><span class="lab">New</span><code class="nu">'+esc(showVal(r.k,r.nu))+'</code></div></div>'; }
+function drawAgent(notes){ var c=ptChg, box=document.createElement('div');
+  box.innerHTML='<fieldset><legend>Agent update suggested<span>CBRN 1 to 6, INDIA</span></legend><p class="hint" style="margin-top:0">This CBRN 4 entry also names the agent. Green: missing before, used unless you keep. Orange: different from the reports, kept unless you choose new.</p>'
+    +'<div class="row" style="margin:0 0 10px"><button class="btn alt sm" type="button" data-all="new">Use all new</button><button class="btn alt sm" type="button" data-all="keep">Keep all current</button></div>'
+    +c.rows.map(rowHtml).join('')+(notes&&notes.length?'<ul class="note">'+notes.map(function(n){ return '<li>'+esc(n)+'</li>'; }).join('')+'</ul>':'')+'<div class="row"><button class="btn" type="button" id="ptApply">Apply agent changes</button></div></fieldset>';
+  $('#ptOut').appendChild(box.firstChild); }
+function drawReview(){ if(ptChg&&ptChg.agentFollow){ $('#ptOut').querySelectorAll('fieldset').forEach(function(f,i){ if(i>0) f.remove(); }); drawAgent(ptChg.notes); return; }
   var c=ptChg, add=c.rows.filter(function(r){ return r.kind==='add'; }).length, ups=c.rows.filter(function(r){ return r.up; }).length, mod=c.rows.length-add-ups, h=[];
   h.push('<fieldset><legend>Changes<span>'+esc(srcLabel())+'</span></legend><p class="hint" style="margin-top:0">'
     +[c.q4only?'CBRN 4 report entry: everything read goes into this one sub-paragraph; no other report field changes':'',add?add+' missing from the form before (green, used unless you keep)':'',ups?ups+' more specific or higher confidence (orange, used unless you keep)':'',mod?mod+' different from the form (orange, kept unless you choose new)':'',c.same?c.same+' already the same':'',c.rd?'1 new CBRN 4 reading':'',c.site?'1 new '+c.site.kind.toLowerCase()+' site for the board':''].filter(Boolean).join('; ')+'.</p>');
@@ -1806,16 +1813,17 @@ function drawReview(){
     h.push('<div class="chg add rd"><div class="chg-h"><b>New CBRN 4 '+(c.q4only?'sub-paragraph ':'reading ')+n+'</b>'+chSeg('__rd')+'</div>'+QK.filter(function(k){ return c.rd[k]; }).map(function(k){
       return '<div class="chg-v"><span class="lab">'+esc(NAMES[k]||k)+'</span><code class="nu">'+esc(showVal(k,c.rd[k]))+(k==='sierra'&&c.rd.fromStamp?' (log time)':'')+'</code></div>'; }).join('')+'</div>'); }
   if(c.site) h.push('<div class="chg add rd"><div class="chg-h"><b>New '+esc(c.site.kind.toLowerCase())+' site for the board</b>'+chSeg('__site')+'</div>'+[['Name',c.site.name],['Location',c.site.loc],['Status',c.site.status]].filter(function(x){ return x[1]; }).map(function(x){ return '<div class="chg-v"><span class="lab">'+x[0]+'</span><code class="nu">'+esc(x[1])+'</code></div>'; }).join('')+'</div>');
-  c.rows.forEach(function(r){
-    h.push('<div class="chg '+r.kind+'"><div class="chg-h"><b>'+esc(NAMES[r.k]||r.k)+(r.up?' <span class="tag">'+esc(r.up)+'</span>':'')+'</b>'+chSeg(r.k)+'</div><div class="chg-v"><span class="lab">Now</span><code>'+esc(showVal(r.k,r.cur))+'</code></div><div class="chg-v"><span class="lab">New</span><code class="nu">'+esc(showVal(r.k,r.nu))+'</code></div></div>'); });
+  c.rows.forEach(function(r){ h.push(rowHtml(r)); });
   h.push(notesHtml()+'<div class="row"><button class="btn" type="button" id="ptApply">Apply selected changes</button></div></fieldset>');
   $('#ptOut').innerHTML=h.join('');
 }
 function renderReview(){
   ptChg=buildChanges(ptRes); ptCh={}; ptChg.rows.forEach(function(r){ ptCh[r.k]=r.kind==='add'||r.up?'new':'keep'; }); if(ptChg.rd) ptCh.__rd='new'; if(ptChg.site) ptCh.__site='new';
   if(!ptChg.rows.length&&!ptChg.rd&&!ptChg.site){ $('#ptOut').innerHTML='<fieldset><legend>Changes<span>'+esc(srcLabel())+'</span></legend><p class="hint" style="margin-top:0">Nothing new for the form: '+(ptChg.same?ptChg.same+' field'+(ptChg.same>1?'s':'')+' already match.':'no reportable data was found.')+' The entry stays in the log.</p>'+notesHtml()+'</fieldset>'; return; }
-  if(ptChg.q4only&&ptRes) ptRes.notes=ptRes.notes.filter(function(n){ return /\b(time|zulu|SIERRA)\b/i.test(n)&&!/DELTA|FOXTROT/.test(n); });
-  if(ptChg.q4only&&S.ptAuto){ S.ptAuto=false; applyReview(); return; }
+  var agNotes=[]; if(ptChg.q4only&&ptRes){ agNotes=ptRes.notes.filter(function(n){ return /persisten|agent/i.test(n)&&!/Detection readings/.test(n); }); ptRes.notes=ptRes.notes.filter(function(n){ return /\b(time|zulu|SIERRA)\b/i.test(n)&&!/DELTA|FOXTROT/.test(n); }); }
+  if(ptChg.q4only&&S.ptAuto){ S.ptAuto=false; var ag=ptChg.rows; ptChg.rows=[]; applyReview();
+    if(ag.some(function(r){ return /^(indiaVal|indiaKind|indiaPersist|indiarMaterial|indiarSource|type)$/.test(r.k); })){ ptChg={rows:ag,same:0,rd:null,site:null,agentFollow:true,notes:agNotes}; ptCh={}; ag.forEach(function(r){ ptCh[r.k]=r.kind==='add'||r.up?'new':'keep'; }); drawAgent(agNotes); }
+    return; }
   drawReview(); }
 function readText(){
   var txt=String(S.ptText||'').trim(), out=$('#ptOut'); $('#ptSrc').textContent=txt?srcLabel():'';
@@ -1832,7 +1840,7 @@ function applyReview(){
   var what=[n?n+' change'+(n>1?'s':''):'',rdNo?'CBRN 4 reading '+rdNo:'',siteNo?'a '+c.site.kind.toLowerCase()+' site':''].filter(Boolean).join(' and ');
   if(o.wxText!=null) $('#wxText').value=S.wxText||'';
   if(!S.undo) S.undo=[]; S.undo.push({i:S.ptFrom!=null&&S.log&&S.log[S.ptFrom]?S.ptFrom:null,what:what,at:CORE.fmtDTG(new Date()),snap:snap}); if(S.undo.length>5) S.undo.shift();
-  if(S.ptFrom!=null&&S.log&&S.log[S.ptFrom]){ S.log[S.ptFrom].applied=what; delete S.log[S.ptFrom].reverted; }
+  if(S.ptFrom!=null&&S.log&&S.log[S.ptFrom]){ var le=S.log[S.ptFrom]; le.applied=c.agentFollow&&le.applied?le.applied+' and agent '+what:what; delete le.reverted; }
   save(); renderLog();
   if(rdNo) setRep(4);
   var rdList=rdNo?'<div class="chg add rd" style="margin:0 0 8px"><div class="chg-h"><b>CBRN 4 sub-paragraph '+rdNo+'</b></div>'+QK.filter(function(k){ return c.rd[k]; }).map(function(k){ return '<div class="chg-v"><span class="lab">'+esc(NAMES[k]||k)+'</span><code class="nu">'+esc(showVal(k,S[k]))+(k==='sierra'&&c.rd.fromStamp?' (log time)':'')+'</code></div>'; }).join('')+'</div>':'';
